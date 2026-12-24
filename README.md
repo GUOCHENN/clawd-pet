@@ -1,76 +1,51 @@
-# Clawd · mascota de escritorio
+# Clawd · mascota de escritorio (edición Rust)
 
-**El pequeño que vive en mi escritorio.** Clawd es una mascota pixelada que vive encima de la barra de tareas de Windows: pasea, hace ejercicio, cocina, se disfraza, te sigue el ratón… y si lo pinchas, sale volando y se marea.
+El mismo Clawd de siempre, reescrito como programa nativo de Windows: un solo `Clawd.exe` de menos de 1 MB, sin Electron, sin GSAP y sin instalar nada.
 
-Creado por **Santino**, con la ayuda de **Claude** (la IA de Anthropic).
+![Mago](docs/wizard.gif) ![Papá Noel](docs/santa.gif) ![Paraguas](docs/rain.gif)
 
-![Clawd en el escritorio: programando](docs/images/Clawd-escritorio-1.png)
+## 中文
 
-## Descargar y jugar (Windows)
+- **单个 exe，不到 1 MB**，空闲时约占 3 MB 私有内存，CPU 几乎为 0；画面和位置都没变时不重绘。
+- 原版的 19 个动作、11 套装扮、连击、跟随鼠标、全屏自动隐藏全部保留。
+- **新增**
+  - 三个新装扮：圣诞老人（12 月会经常自己出现）、下雨撑伞、钓鱼
+  - 专注计时（15 / 25 / 50 分钟）：头顶显示倒计时，Clawd 陪你敲代码，结束时放烟花并弹出通知
+  - 中文 / 西班牙语 / 英语菜单，默认跟随系统语言
+  - 四档大小、四档音量、重力（松手会掉回任务栏）、开机自动启动
+  - 记住上次待的位置；拔掉显示器后会自己走回可见区域；不同缩放比例的多显示器都清晰
+  - 可以把任意动作导出成 GIF 或 PNG
+- 不再启动常驻的 PowerShell 进程来检测全屏，直接调用系统接口。
 
-1. Ve a [**Releases**](https://github.com/GUOCHENN/clawd-pet/releases/latest) y descarga `Clawd-win32-x64.zip`.
-2. Descomprímelo donde quieras.
-3. Abre `Clawd.exe`. Clawd aparece abajo a la derecha, encima de la barra de tareas.
+操作和原来一样：点一下捉弄它，按住拖动，右键打开菜单。再次运行 `Clawd.exe` 会把它叫回右下角。
 
-No hace falta instalar nada más. El icono de Clawd en la bandeja del sistema sirve para traerlo de vuelta o cerrarlo.
-
-> Windows puede avisar de que la aplicación no está firmada: pulsa «Más información» → «Ejecutar de todas formas».
-
-## Qué sabe hacer
-
-| | |
-|---|---|
-| **Pixel art de verdad** | Todo Clawd se dibuja en una cuadrícula de píxeles a 12 fotogramas por segundo, como en un videojuego clásico: sin bordes borrosos, inclinaciones pixel a pixel y volteretas en cuartos de vuelta. |
-| **Pínchalo** | Recibe el golpe, sale volando, se marea con estrellitas y se recupera. Cuantas más veces seguidas, más alto salta. |
-| **Arrástralo** | Lo llevas a cualquier sitio y patalea en el aire. |
-| **Te sigue** | Con «seguir al ratón» activado, corre detrás del cursor por toda la pantalla. |
-| **Discreto** | Si juegas o ves un vídeo a pantalla completa, se esconde solo y no hace ruido. |
-| **Firmes** | Opción «aguantar el golpe»: se queda quieto cuando lo pinchas. |
-| **19 acciones** | Pasear, saltar, mirar alrededor, confeti, bandera, gimnasio, dormir… |
-| **11 disfraces** | Melómano, programador, skater, detective, obrero, chef, vaquero, mago, astronauta, de fiesta y muy cool, con accesorios enormes: un mazo más alto que Clawd, un sombrero de vaquero más ancho que todo él… El programador saca un escritorio con monitor, se gira para teclear y luego lo recoge todo. |
-| **18 sonidos** | Todos generados con código en tiempo real: ni un solo archivo de audio. |
-
-Todo se controla con **clic derecho** sobre Clawd. (Por ahora el menú está en chino.)
-
-## Galería
-
-| | |
-|---|---|
-| ![Te sigue el ratón](docs/images/Clawd-escritorio-2.png) | ![¡Pínchalo!](docs/images/Clawd-escritorio-3.png) |
-| ![Buenas noches](docs/images/Clawd-escritorio-4.png) | |
-
-| | |
-|---|---|
-| ![Cartel principal](docs/images/Clawd-cartel-1.png) | ![El armario de Clawd](docs/images/Clawd-cartel-2.png) |
-
-## Para desarrolladores
-
-Hecho con [Electron](https://www.electronjs.org/) y [GSAP](https://gsap.com/). El personaje está dibujado solo con rectángulos SVG; los disfraces son dibujos en texto (ASCII) que el código convierte en píxeles.
-
-```bash
-npm install
-npm start          # ejecutar
-npm run package    # crear Clawd.exe en ../clawd-dist
+```
+Clawd --action wizard            启动后直接播放某个动作
+Clawd --list                     列出所有动作
+Clawd --gif wizard mago.gif 4    导出 GIF（最后的数字是放大倍数）
+Clawd --png wizard 1.5 mago.png  导出动作第 1.5 秒的画面
 ```
 
-- `main.js`: ventana transparente, bandeja, menú, detección de pantalla completa (`fullscreen.js`).
-- `renderer/pet.js`: el esqueleto de Clawd, todas las acciones y la interacción.
-- `renderer/costumes.js`: los 11 disfraces.
-- `renderer/pixelate.js`: el renderizado pixel art (cuadrícula, paleta, 12 fps).
-- `renderer/sfx.js`: los sonidos (Web Audio).
-- `showcase/`: el código de los carteles y capturas de esta página.
+设置保存在 `%APPDATA%\clawd-pet\settings.json`。
 
-Documentación detallada (en chino): [docs/README.zh-CN.md](docs/README.zh-CN.md)
+## Compilar
 
-## Créditos y avisos
+```
+cargo test
+cargo build --release      # target/release/Clawd.exe
+```
 
-- **Clawd** es la mascota de [Anthropic](https://www.anthropic.com/). Este es un proyecto de fans, personal y sin fines comerciales; no está afiliado a Anthropic.
-- Las animaciones de confeti, bandera y gimnasio (`assets/raw/`) y los tiempos de varias animaciones vienen de la recreación de **Ayotomiwa Wale-Durojaye**: [Reverse-Engineering Claude AI’s Mascot Animations with SVG and GSAP](https://tympanus.net/codrops/2026/05/05/reverse-engineering-claude-ais-mascot-animations-with-svg-and-gsap/) (Codrops) y [ayotomcs.me/claude-mascot](https://ayotomcs.me/claude-mascot). Todo el mérito de esos dibujos es suyo.
-- La cuadrícula oficial de 12×8 píxeles se tomó como referencia de [ClawdMoji](https://github.com/afspies/clawdmoji).
-- Si eres autor de alguno de estos materiales y prefieres que no estén aquí, abre un *issue* y los retiraremos.
+| Archivo | Qué hace |
+|---|---|
+| `scene.rs` | grupos y rectángulos con transformaciones; lee los SVG |
+| `tween.rs` | líneas de tiempo con la misma semántica que GSAP |
+| `rig.rs` | el esqueleto y los accesorios (dibujos ASCII) |
+| `actions.rs` | las 22 acciones; para añadir una, escribe una función y regístrala en `ACTIONS` |
+| `render.rs` | pixel art: un color exacto por píxel, sin bordes borrosos |
+| `sound.rs` | sintetizador de los efectos |
+| `pet.rs` | comportamiento, sin nada de Windows (por eso se puede probar) |
+| `win.rs` | ventana, bandeja, menú, audio |
 
----
+## Créditos
 
-### 中文简介
-
-Clawd 是一只住在 Windows 任务栏上的像素桌宠：会散步、健身、做饭、换装，会跟着鼠标跑，被戳了会飞起来、晕倒冒星星。全屏玩游戏时会自动躲起来。由 Santino 和 Claude 一起制作。下载请到 [Releases](https://github.com/GUOCHENN/clawd-pet/releases/latest)，详细开发文档见 [docs/README.zh-CN.md](docs/README.zh-CN.md)。
+Clawd es la mascota de [Anthropic](https://www.anthropic.com/); este es un proyecto de fans sin fines comerciales. Los dibujos de confeti, bandera y gimnasio y los tiempos de varias animaciones son de **Ayotomiwa Wale-Durojaye** ([artículo en Codrops](https://tympanus.net/codrops/2026/05/05/reverse-engineering-claude-ais-mascot-animations-with-svg-and-gsap/)). La cuadrícula de 12×8 viene de [ClawdMoji](https://github.com/afspies/clawdmoji).
