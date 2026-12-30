@@ -1,42 +1,55 @@
-# Clawd · mascota de escritorio (edición Rust)
+# Clawd · mascota de escritorio
 
-El mismo Clawd de siempre, reescrito como programa nativo de Windows: un solo `Clawd.exe` de menos de 1 MB, sin Electron, sin GSAP y sin instalar nada.
+**El pequeño que vive en mi escritorio.** Clawd es una mascota pixelada que vive encima de la barra de tareas de Windows: pasea, hace ejercicio, cocina, se disfraza, te sigue el ratón… y si lo pinchas, sale volando y se marea.
 
-![Mago](docs/wizard.gif) ![Papá Noel](docs/santa.gif) ![Paraguas](docs/rain.gif)
+Creado por **Santino**, con la ayuda de **Claude** (la IA de Anthropic).
 
-## 中文
+![Clawd saluda](docs/wave.gif) ![Clawd programando](docs/typing.gif) ![Pinchar a Clawd](docs/poke.gif)
 
-- **单个 exe，不到 1 MB**，约占 4～6 MB 私有内存，空闲时 CPU 几乎为 0；画面和位置都没变时不重绘。
-- 原版的 19 个动作、11 套装扮（全部重画），新增“打招呼”，连击、跟随鼠标、全屏自动隐藏全部保留。
-- **和 Claude 应用里的 Clawd 用同一套格子**：身体 16×12 格，眼睛 2×2，所有道具都画在同一套格子上，没有更细的像素
-  - 会侧身（背光面变深、眼睛滑向前方）、蹲下、把手举过头顶，起跳和落地时瞪大眼睛
-  - 姿势每秒换 12 次，关键姿势会停住；走路和跳跃的位移跟着屏幕刷新
-  - 歪身子用整格的台阶，不会斜着旋转；也没有嘴：情绪全靠眼睛和姿势
-- **新增**
-  - 三个新装扮：圣诞老人（12 月会经常自己出现）、下雨撑伞、钓鱼
-  - 专注计时（15 / 25 / 50 分钟）：头顶显示倒计时，Clawd 陪你敲代码，结束时放烟花并弹出通知
-  - 中文 / 西班牙语 / 英语菜单，默认跟随系统语言
-  - 四档大小、四档音量、重力（松手会掉回任务栏）、开机自动启动
-  - 记住上次待的位置；拔掉显示器后会自己走回可见区域；不同缩放比例的多显示器都清晰
-  - 可以把任意动作导出成 GIF 或 PNG
-- 不再启动常驻的 PowerShell 进程来检测全屏，直接调用系统接口。
+## Descargar y jugar (Windows 10 y 11)
 
-操作和原来一样：点一下捉弄它，按住拖动，右键打开菜单。再次运行 `Clawd.exe` 会把它叫回右下角。
+1. Ve a [**Releases**](https://github.com/GUOCHENN/clawd-pet/releases/latest) y descarga `Clawd-win32-x64.zip` (menos de 1 MB).
+2. Descomprímelo donde quieras.
+3. Abre `Clawd.exe`. Clawd aparece abajo a la derecha, encima de la barra de tareas.
 
-```
-Clawd --action wizard            启动后直接播放某个动作
-Clawd --list                     列出所有动作
-Clawd --gif wizard mago.gif 4    导出 GIF（最后的数字是放大倍数）
-Clawd --png wizard 1.5 mago.png  导出动作第 1.5 秒的画面
-```
+No hace falta instalar nada más. El icono de Clawd en la bandeja del sistema sirve para traerlo de vuelta o cerrarlo.
 
-设置保存在 `%APPDATA%\clawd-pet\settings.json`。
+> Windows puede avisar de que la aplicación no está firmada: pulsa «Más información» → «Ejecutar de todas formas».
 
-## Compilar
+## Qué sabe hacer
+
+| | |
+|---|---|
+| **Pixel art de verdad** | Clawd y todos sus accesorios están dibujados en una sola cuadrícula de píxeles grandes. Se gira, se agacha, levanta los brazos y abre mucho los ojos al saltar. |
+| **Pínchalo** | Recibe el golpe, sale volando, se marea con estrellitas y se recupera. Cuantas más veces seguidas, más alto salta. |
+| **Arrástralo** | Lo llevas a cualquier sitio y patalea en el aire. |
+| **Te sigue** | Con «Seguir al ratón» activado, corre detrás del cursor por toda la pantalla. |
+| **Discreto** | Si juegas o ves un vídeo a pantalla completa, se esconde solo y no hace ruido. |
+| **Firmes** | Con «Aguantar el golpe» se queda quieto cuando lo pinchas. |
+| **23 acciones** | Saludar, pasear, saltar, confeti, bandera, gimnasio, dormir, cocinar, pescar… |
+| **Muchos disfraces** | Programador, detective, obrero, chef, vaquero, mago, astronauta, Papá Noel, con paraguas… |
+| **Te acompaña a trabajar** | Temporizador de concentración de 15, 25 o 50 minutos: Clawd programa a tu lado y lo celebra al terminar. |
+| **Muy ligero** | Un solo programa de menos de 1 MB que usa unos 6 MB de memoria. |
+
+Todo se controla con **clic derecho** sobre Clawd. El menú está en español, chino e inglés.
+
+## Galería
+
+| | | |
+|---|---|---|
+| ![Mago](docs/wizard.gif) | ![Papá Noel](docs/santa.gif) | ![Paraguas](docs/rain.gif) |
+| ![De pesca](docs/fishing.gif) | ![Gimnasio](docs/gym.gif) | ![Detective](docs/detective.gif) |
+| ![En monopatín](docs/skate.gif) | ![De fiesta](docs/party.gif) | ![Escuchando música](docs/music.gif) |
+
+## Para desarrolladores
+
+Escrito en Rust, sin Electron ni motor gráfico.
 
 ```
 cargo test
-cargo build --release      # target/release/Clawd.exe
+cargo build --release            # target/release/Clawd.exe
+Clawd --list                     # lista de acciones
+Clawd --gif wizard mago.gif 4    # exporta una acción como GIF
 ```
 
 | Archivo | Qué hace |
@@ -50,6 +63,17 @@ cargo build --release      # target/release/Clawd.exe
 | `pet.rs` | comportamiento, sin nada de Windows (por eso se puede probar) |
 | `win.rs` | ventana, bandeja, menú, audio |
 
-## Créditos
+La versión anterior, hecha con Electron, sigue en la etiqueta [v1.1.1](https://github.com/GUOCHENN/clawd-pet/tree/v1.1.1).
 
-Clawd es la mascota de [Anthropic](https://www.anthropic.com/); este es un proyecto de fans sin fines comerciales. Las primeras versiones se basaron en el trabajo de **Ayotomiwa Wale-Durojaye** ([artículo en Codrops](https://tympanus.net/codrops/2026/05/05/reverse-engineering-claude-ais-mascot-animations-with-svg-and-gsap/)). Las proporciones y el ritmo se midieron en las animaciones oficiales de Clawd, con ayuda de las notas de estilo de [clawd-400](https://github.com/khiqwq/clawd-400); los dibujos son propios.
+## Créditos y avisos
+
+- **Clawd** es la mascota de [Anthropic](https://www.anthropic.com/). Este es un proyecto de fans, personal y sin fines comerciales; no está afiliado a Anthropic.
+- Las proporciones y el ritmo se midieron en las animaciones oficiales de Clawd, con ayuda de las notas de estilo de [clawd-400](https://github.com/khiqwq/clawd-400). Los dibujos de esta versión son propios.
+- Las primeras versiones se basaron en el trabajo de **Ayotomiwa Wale-Durojaye** ([artículo en Codrops](https://tympanus.net/codrops/2026/05/05/reverse-engineering-claude-ais-mascot-animations-with-svg-and-gsap/)). Los SVG de `assets/` vienen de ahí y ya no se usan.
+- Si eres autor de alguno de estos materiales y prefieres que no estén aquí, abre un *issue* y los retiraremos.
+
+---
+
+### 中文简介
+
+Clawd 是一只住在 Windows 任务栏上的像素桌宠：会散步、健身、做饭、换装，会跟着鼠标跑，被戳了会飞起来、晕倒冒星星。全屏玩游戏时会自动躲起来。由 Santino 和 Claude 一起制作。下载请到 [Releases](https://github.com/GUOCHENN/clawd-pet/releases/latest)，详细说明见 [docs/README.zh-CN.md](docs/README.zh-CN.md)。
