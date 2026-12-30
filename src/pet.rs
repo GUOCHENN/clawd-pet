@@ -1,17 +1,15 @@
 //! Clawd's mind: idling, picking actions, reacting to pokes and drags, chasing the cursor.
 //! Knows nothing about Windows; `win.rs` feeds it input and shows its frames.
 
-use crate::actions::{self, Bounds, Ctx, Def, Rng};
+use crate::actions::{self, beats, blink, paddle, pose, stride, Bounds, Ctx, Def, Rng, F, P, STAND};
 use crate::render::{Frame, Renderer};
-use crate::rig::{Rig, Sheet, M, STAGE_H, STAGE_W};
+use crate::rig::{Rig, STAGE_H, STAGE_W};
 use crate::scene::Scene;
 use crate::settings::Settings;
 use crate::sound::Sfx;
-use crate::tween::{set, to, Ease, Prop, Timeline, P1_IN, P1_OUT, P2_OUT};
+use crate::tween::{set, to, Prop, Timeline};
 use std::f64::consts::PI;
 
-/// Frames per second, as in a classic pixel game.
-pub const FPS: f64 = 12.0;
 const STEP: f64 = 1.0 / 60.0;
 
 pub struct Pet {
@@ -19,7 +17,6 @@ pub struct Pet {
     pub rig: Rig,
     renderer: Renderer,
     pub rng: Rng,
-    pub sheet: Sheet,
     pub bounds: Bounds,
     pub settings: Settings,
     current: Option<(&'static Def, Timeline)>,
@@ -43,9 +40,9 @@ impl Pet {
     pub fn new(settings: Settings, bounds: Bounds, seed: u64) -> Pet {
         let mut sc = Scene::default();
         let rig = Rig::build(&mut sc);
-        let renderer = Renderer::new(&sc);
+        let renderer = Renderer::default();
         let mut p = Pet {
-            sc, rig, renderer, rng: Rng::new(seed), sheet: Sheet::Walk, bounds, settings,
+            sc, rig, renderer, rng: Rng::new(seed), bounds, settings,
             current: None, ambient: vec![], blink_in: 1.5, glance_in: 3.0, next_in: None,
             dragging: false, paused: false, combo: 0, since_poke: 99.0, running: None, fall: None, focus: None,
             focus_done: false, december: false, clock: 0.0,
@@ -55,8 +52,13 @@ impl Pet {
         p
     }
 
-    pub fn frame(&mut self) -> Frame {
-        self.renderer.draw(&self.sc, &self.rig, self.sheet)
+    /// The current picture at `px` screen pixels per art pixel.
+    pub fn frame(&mut self, px: i32) -> Frame {
+        self.renderer.draw(&self.sc, &self.rig, px, self.clock)
+    }
+    /// Something is moving, so every screen refresh counts. Otherwise a slow beat is enough.
+    pub fn lively(&self) -> bool {
+        self.current.is_some() || self.dragging || self.running.is_some() || self.fall.is_some() || self.ambient.iter().any(|t| !t.looped())
     }
     #[cfg(test)]
     pub fn action(&self) -> Option<&'static str> {
@@ -70,13 +72,17 @@ impl Pet {
         self.ambient.clear();
         self.running = None;
         self.rig.reset(&mut self.sc);
-        self.sheet = Sheet::Walk;
+        self.renderer.refresh();
     }
 
     fn idle(&mut self) {
         self.rest();
+        // breathing: the head sinks by one pixel, the feet stay put
         let mut breathe = Timeline::looping();
-        breathe.add(set(&[self.rig.body]).y(0.0)).add(set(&[self.rig.body]).y(M).at(0.45)).add(set(&[self.rig.body]).y(0.0).at(1.65)).add(to(&[]).dur(0.0).at(2.4));
+        for (t, y) in [(0.0, 0.0), (1.3, -1.0), (2.1, 0.0)] {
+            breathe.add(set(&[self.rig.shape]).y(y).at(t));
+        }
+        breathe.add(to(&[]).dur(0.0).at(2.6));
         self.ambient.push(breathe);
         self.blink_in = self.rng.range(1.0, 3.0);
         self.glance_in = self.rng.range(2.0, 4.0);
@@ -98,7 +104,6 @@ impl Pet {
         let Some(def) = actions::find(name) else { return false };
         self.interrupt();
         self.rest();
-        self.sheet = def.sheet;
         self.sc.nodes[self.rig.window].anim.x = self.bounds.x;
         let mut ctx = Ctx {
             sc: &mut self.sc,
@@ -128,12 +133,12 @@ impl Pet {
         self.interrupt();
         self.rest();
         self.dragging = true;
-        // held up: legs dangle, hands drop
-        let r = &self.rig;
+        // held up by both arms, legs kicking
         let mut tl = Timeline::looping();
-        tl.add(to(&r.legs).each(Prop::Rot, |i| if i % 2 == 1 { 8.0 } else { -8.0 }).y(3.0).origin_pct(50.0, 57.0).dur(0.3).ease(Ease::SineInOut))
-            .add(to(&r.legs).each(Prop::Rot, |i| if i % 2 == 1 { -8.0 } else { 8.0 }).dur(0.3).ease(Ease::SineInOut).at(0.3))
-            .add(to(&r.hands).y(4.0).dur(0.2));
+        for n in 0..2 {
+            pose(&mut tl, &self.rig, n as f64 * 3.0 * F, P { feet: paddle(n), ..STAND.arms(-5, -5).down(-2) });
+        }
+        tl.add(to(&[]).dur(0.0).at(6.0 * F));
         self.ambient.push(tl);
     }
 
@@ -234,19 +239,24 @@ impl Pet {
             self.glance_in -= dt;
             if self.blink_in <= 0.0 {
                 let mut tl = Timeline::new();
-                let twice = self.rng.unit() < 0.25;
-                for t in if twice { vec![0.0, 0.3] } else { vec![0.0] } {
-                    let (e, c) = ([self.rig.eyes], [self.rig.closed]);
-                    tl.add(set(&e).css(0.0).at(t)).add(set(&c).op(1.0).at(t));
-                    tl.add(set(&e).css(1.0).at(t + 0.15)).add(set(&c).op(0.0).at(t + 0.15));
+                blink(&mut tl, &self.rig, 0.0);
+                if self.rng.unit() < 0.25 {
+                    blink(&mut tl, &self.rig, 0.3);
                 }
                 self.ambient.push(tl);
                 self.blink_in = self.rng.range(2.0, 5.0);
             }
             if self.glance_in <= 0.0 && !self.settings.follow {
-                let x = [-2.0, 0.0, 2.0][(self.rng.unit() * 3.0) as usize];
+                // mostly just the eyes; now and then the whole body turns to see
+                let side = self.rng.side();
                 let mut tl = Timeline::new();
-                tl.add(to(&[self.rig.eyes]).x(x).dur(0.15).ease(P2_OUT));
+                if self.rng.unit() < 0.6 {
+                    tl.add(set(&[self.rig.eyes]).x(side)).add(set(&[self.rig.eyes]).x(0.0).at(0.9));
+                } else {
+                    for (t, x) in [(0.0, 1.0), (F, 2.0), (1.2, 1.0), (1.2 + F, 0.0)] {
+                        tl.add(set(&[self.rig.turn]).x(x * side).at(t));
+                    }
+                }
                 self.ambient.push(tl);
                 self.glance_in = self.rng.range(3.0, 7.0);
             }
@@ -255,8 +265,8 @@ impl Pet {
 
     fn land(&mut self) {
         let mut tl = Timeline::new();
-        let b = [self.rig.body];
-        tl.add(to(&b).sy(0.7).sx(1.2).origin(53.0, 65.0).dur(0.06)).add(to(&b).sy(1.0).sx(1.0).dur(0.35).ease(Ease::BackOut(3.0)).at(0.1));
+        let flat = P { down: 3, wide: 1, tall: -1, ..STAND };
+        beats(&mut tl, &self.rig, 0.0, &[(2.0 * F, flat), (2.0 * F, STAND.down(1)), (F, STAND)]);
         self.ambient.push(tl);
     }
 
@@ -273,15 +283,17 @@ impl Pet {
             self.bounds.y += dy / d * step;
             self.start_run(if dx >= 0.0 { 1.0 } else { -1.0 });
         } else if let Some(dir) = self.running {
-            // skid to a stop
+            // skids to a stop
             self.idle();
+            let turn = 2 * dir as i32;
             let mut tl = Timeline::new();
-            tl.add(to(&[self.rig.group]).rot(-5.0 * dir).origin(53.0, 86.0).dur(0.1).yoyo(1));
+            beats(&mut tl, &self.rig, 0.0, &[(2.0 * F, STAND.turn(turn).tilt(turn / 2).down(2)), (F, STAND.turn(turn / 2).down(1)), (F, STAND)]);
             self.ambient.push(tl);
         } else {
-            let eyes = &mut self.sc.nodes[self.rig.eyes].anim;
-            eyes.x = ((cx - fx) / 30.0).clamp(-4.0, 4.0);
-            eyes.y = ((cy - (fy - 110.0)) / 30.0).clamp(-3.0, 3.0);
+            // turns to the cursor and keeps an eye on it
+            let near = |v: f64, max: f64| v.clamp(-max, max).round();
+            self.sc.put(self.rig.turn, Prop::X, near((cx - fx) / 70.0, 2.0));
+            self.sc.put(self.rig.eyes, Prop::Y, near((cy - (fy - 80.0)) / 60.0, 1.0));
         }
     }
 
@@ -291,19 +303,14 @@ impl Pet {
         }
         self.rest();
         self.running = Some(dir);
-        let r = &self.rig;
-        let (a, b) = ([r.legs[0], r.legs[2]], [r.legs[1], r.legs[3]]);
+        let turn = 2 * dir as i32;
         let mut tl = Timeline::looping();
-        for (t, up, down, s) in [(0.0, a, b, 1.0), (0.1, b, a, -1.0)] {
-            tl.add(set(&up).y(-12.0).at(t))
-                .add(set(&down).y(0.0).at(t))
-                .add(to(&[r.body]).y(-6.0).dur(0.05).ease(P1_OUT).at(t))
-                .add(to(&[r.body]).y(0.0).dur(0.05).ease(P1_IN).at(t + 0.05))
-                .add(to(&r.hands).each(Prop::Y, |h| if (h == 1) == (s > 0.0) { -8.0 } else { 6.0 }).dur(0.1).at(t));
+        // as when walking, at double speed
+        for i in 0..4 {
+            pose(&mut tl, &self.rig, i as f64 * F, stride(i / 2, [1, 3][i % 2], turn));
         }
-        let mut lean = Timeline::new();
-        lean.add(to(&[r.group]).rot(8.0 * dir).origin(53.0, 86.0).dur(0.15)).add(to(&[r.eyes]).x(4.0 * dir).y(0.0).dur(0.15));
-        self.ambient = vec![tl, lean];
+        tl.add(to(&[]).dur(0.0).at(4.0 * F));
+        self.ambient = vec![tl];
     }
 
     fn step(&mut self, dt: f64, offset: f64, out: &mut Vec<(Sfx, f64)>) {
@@ -326,9 +333,9 @@ impl Pet {
         if o.x != 0.0 {
             let a = o.x;
             for (i, &s) in self.rig.stars.iter().enumerate() {
-                let t = a + i as f64 * PI;
-                self.sc.put(s, Prop::X, 50.0 + t.cos() * 28.0);
-                self.sc.put(s, Prop::Y, -8.0 + t.sin() * 6.0);
+                let t = a + i as f64 * PI * 2.0 / 3.0;
+                self.sc.put(s, Prop::X, 6.5 + t.cos() * 10.0);
+                self.sc.put(s, Prop::Y, -5.0 + t.sin() * 2.0);
             }
         }
         if tl.finished() {
@@ -348,7 +355,16 @@ pub fn offscreen_bounds() -> Bounds {
 mod tests {
     use super::*;
     use crate::actions::ACTIONS;
-    use crate::render::{LO_H, LO_W};
+    use crate::rig::{Face, PIXEL};
+    use crate::render::{paint, LO_H, LO_W};
+
+    const FPS: f64 = 60.0;
+    /// The current picture, one value per art pixel times four.
+    fn shot(p: &mut Pet) -> Vec<u32> {
+        let mut buf = vec![0; LO_W * LO_H * 16];
+        paint(&p.frame(4), &mut buf, LO_W * 4, LO_H * 4);
+        buf
+    }
 
     fn pet() -> Pet {
         Pet::new(Settings { auto: false, ..Settings::default() }, offscreen_bounds(), 7)
@@ -357,20 +373,20 @@ mod tests {
     #[test]
     fn every_action_ends_in_the_exact_rest_pose() {
         let mut p = pet();
-        let rest = p.frame();
-        assert!(rest.iter().filter(|&&c| c != 0).count() > 400, "Clawd is visible");
+        let rest = shot(&mut p);
+        assert!(rest.iter().filter(|&&c| c != 0).count() > 4000, "Clawd is visible");
         for a in ACTIONS {
             p.run(a.name, None, 3);
             let (dur, mut t, mut peak) = (p.duration(), 0.0, 0);
             assert!((0.5..20.0).contains(&dur), "{} lasts {dur}", a.name);
             while p.action().is_some() {
                 p.advance(1.0 / FPS, None);
-                peak = peak.max(p.frame().iter().zip(&rest).filter(|(a, b)| a != b).count());
+                peak = peak.max(shot(&mut p).iter().zip(&rest).filter(|(a, b)| a != b).count());
                 t += 1.0 / FPS;
                 assert!(t < dur + 1.0, "{} never ends", a.name);
             }
-            assert!(peak > 60, "{} barely moves ({peak} pixels)", a.name);
-            assert_eq!(p.frame(), rest, "{} leaves something behind", a.name);
+            assert!(peak > 1500, "{} barely moves ({peak} pixels)", a.name);
+            assert!(shot(&mut p) == rest, "{} leaves something behind", a.name);
         }
     }
 
@@ -380,10 +396,74 @@ mod tests {
         p.run("wizard", None, 1);
         for _ in 0..40 {
             p.advance(1.0 / FPS, None);
-            let f = p.frame();
-            assert_eq!(f.len(), LO_W * LO_H);
+            let f = shot(&mut p);
             assert!(f.iter().all(|c| matches!(c >> 24, 0 | 255)));
         }
+    }
+
+    /// The heart of the look: whatever Clawd does, no part of the body changes shape.
+    #[test]
+    fn eyes_stay_solid_blocks_in_every_frame() {
+        let mut p = pet();
+        for name in ["look", "walk", "jump", "wave"] {
+            p.run(name, None, 1);
+            while p.action().is_some() {
+                let f = shot(&mut p);
+                if Face::of(p.sc.nodes[p.rig.face].anim.x) == Face::Normal {
+                    let cells: Vec<usize> = (0..LO_W * LO_H).filter(|c| f[(c / LO_W * 4) * LO_W * 4 + c % LO_W * 4] == 0xff14_1413).collect();
+                    // two eyes of 2x2, or 2x4 when wide open (or a glyph that is about to change)
+                    assert!([6, 8, 16].contains(&cells.len()), "{name}: {} eye pixels", cells.len());
+                }
+                p.advance(1.0 / FPS, None);
+            }
+        }
+    }
+
+    /// Nothing is ever finer than one art pixel, except where a jump is under way.
+    #[test]
+    fn everything_sits_on_the_same_grid() {
+        let mut p = pet();
+        for a in ACTIONS {
+            p.run(a.name, None, 1);
+            while p.action().is_some() {
+                let g = p.sc.nodes[p.rig.group].anim;
+                if g.x == 0.0 && g.y == 0.0 {
+                    let f = p.frame(4);
+                    assert!(f.iter().all(|q| [q.x, q.y, q.w, q.h].iter().all(|v| v % 4 == 0)), "{} leaves the grid", a.name);
+                }
+                p.advance(1.0 / FPS, None);
+            }
+        }
+    }
+
+    /// The highest jumps still fit: the top row of the window stays empty.
+    #[test]
+    fn jumps_never_hit_the_top_of_the_window() {
+        let mut p = pet();
+        for (name, k) in [("jump", 1), ("poke", 1), ("poke", 5)] {
+            p.run(name, Some(1.0), k);
+            while p.action().is_some() {
+                let f = shot(&mut p);
+                assert!(f[..LO_W * 4].iter().all(|&c| c == 0), "{name} x{k} is cut off");
+                p.advance(1.0 / FPS, None);
+            }
+        }
+    }
+
+    #[test]
+    fn walking_glides() {
+        let mut p = pet();
+        p.run("walk", None, 1);
+        let (mut last, mut still, mut top) = (p.bounds.x, 0, 0f64);
+        while p.action().is_some() {
+            p.advance(1.0 / FPS, None);
+            let d = (p.bounds.x - last).abs();
+            still += (d == 0.0) as u32;
+            top = top.max(d);
+            last = p.bounds.x;
+        }
+        assert!(top < PIXEL, "moves less than one art pixel per refresh, not {top}");
+        assert!(still < 90, "stood still for {still} refreshes");
     }
 
     #[test]
@@ -417,7 +497,7 @@ mod tests {
     fn follows_the_cursor_and_then_watches() {
         let mut p = pet();
         p.settings.follow = true;
-        for _ in 0..200 {
+        for _ in 0..1000 {
             p.advance(1.0 / FPS, Some((200.0, 900.0)));
         }
         let feet = p.bounds.x + 180.0;
@@ -430,7 +510,7 @@ mod tests {
         let mut p = pet();
         p.start_focus(Some(0.05));
         p.advance(1.0, None);
-        assert!(!p.sc.nodes[p.rig.timer].children.is_empty());
+        assert!(!p.sc.nodes[p.rig.timer].rects.is_empty());
         for _ in 0..30 {
             p.advance(0.1, None);
         }
@@ -444,7 +524,7 @@ mod tests {
         p.start_drag();
         p.bounds.y = 100.0;
         p.end_drag();
-        for _ in 0..24 {
+        for _ in 0..120 {
             p.advance(1.0 / FPS, None);
         }
         assert_eq!(p.bounds.y, 740.0);

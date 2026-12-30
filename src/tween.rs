@@ -10,25 +10,15 @@ pub enum Ease {
     Lin,
     In(i32),
     Out(i32),
-    InOut(i32),
     SineIn,
-    SineOut,
     SineInOut,
-    BackIn(f64),
-    BackOut(f64),
-    BounceOut,
-    ElasticOut(f64, f64),
     Steps(u32),
 }
 
-// GSAP names: power1 = quadratic, power2 = cubic, power3 = quartic
-pub const P1_IN: Ease = Ease::In(2);
+// GSAP names: power1 = quadratic, power2 = cubic
 pub const P1_OUT: Ease = Ease::Out(2);
-pub const P1_IO: Ease = Ease::InOut(2);
 pub const P2_IN: Ease = Ease::In(3);
 pub const P2_OUT: Ease = Ease::Out(3);
-pub const P2_IO: Ease = Ease::InOut(3);
-pub const P3_IN: Ease = Ease::In(4);
 
 impl Ease {
     pub fn at(self, p: f64) -> f64 {
@@ -40,41 +30,9 @@ impl Ease {
             Ease::Lin => p,
             Ease::In(n) => p.powi(n),
             Ease::Out(n) => 1.0 - (1.0 - p).powi(n),
-            Ease::InOut(n) if p < 0.5 => (p * 2.0).powi(n) / 2.0,
-            Ease::InOut(n) => 1.0 - ((1.0 - p) * 2.0).powi(n) / 2.0,
             Ease::SineIn => 1.0 - (p * PI / 2.0).cos(),
-            Ease::SineOut => (p * PI / 2.0).sin(),
             Ease::SineInOut => -((PI * p).cos() - 1.0) / 2.0,
-            Ease::BackIn(o) => 1.0 - Ease::BackOut(o).at_raw(1.0 - p),
-            Ease::BackOut(_) => self.at_raw(p),
-            Ease::BounceOut => {
-                const N1: f64 = 1.0 / 2.75;
-                if p < N1 {
-                    7.5625 * p * p
-                } else if p < 2.0 * N1 {
-                    7.5625 * (p - 1.5 / 2.75).powi(2) + 0.75
-                } else if p < 2.5 * N1 {
-                    7.5625 * (p - 2.25 / 2.75).powi(2) + 0.9375
-                } else {
-                    7.5625 * (p - 2.625 / 2.75).powi(2) + 0.984375
-                }
-            }
-            Ease::ElasticOut(amp, period) => {
-                let p1 = amp.max(1.0);
-                let p2 = period / amp.min(1.0);
-                let p3 = p2 / (2.0 * PI) * (1.0 / p1).asin();
-                p1 * 2f64.powf(-10.0 * p) * ((p - p3) * 2.0 * PI / p2).sin() + 1.0
-            }
             Ease::Steps(n) => ((n + 1) as f64 * p).floor() / n as f64,
-        }
-    }
-    fn at_raw(self, p: f64) -> f64 {
-        match self {
-            Ease::BackOut(o) => {
-                let q = p - 1.0;
-                q * q * ((o + 1.0) * q + o) + 1.0
-            }
-            _ => self.at(p),
         }
     }
 }
@@ -86,10 +44,7 @@ pub enum Prop {
     Rot,
     Sx,
     Sy,
-    /// `opacity` attribute
     Op,
-    /// CSS opacity
-    Css,
 }
 
 impl Scene {
@@ -102,7 +57,6 @@ impl Scene {
             Prop::Sx => n.anim.sx,
             Prop::Sy => n.anim.sy,
             Prop::Op => n.opacity,
-            Prop::Css => n.css_opacity,
         }
     }
     pub fn put(&mut self, id: Id, p: Prop, v: f64) {
@@ -114,7 +68,6 @@ impl Scene {
             Prop::Sx => n.anim.sx = v,
             Prop::Sy => n.anim.sy = v,
             Prop::Op => n.opacity = v,
-            Prop::Css => n.css_opacity = v,
         }
     }
 }
@@ -131,17 +84,6 @@ struct Track {
     end: f64,
 }
 
-#[derive(Clone, Debug)]
-pub enum Call {
-    Sound(Sfx),
-    /// Show one frame of a frame-by-frame drawing.
-    Frame(Vec<Id>, usize),
-    /// Place and show one confetti sprite: burst group, sprites, frame, mirrored?
-    Confetti(Id, Vec<Id>, usize, bool),
-    Hide(Id),
-    Reset(Vec<Id>),
-}
-
 #[derive(Clone)]
 pub struct Tween {
     targets: Vec<Id>,
@@ -153,7 +95,7 @@ pub struct Tween {
     yoyo: bool,
     origin: Option<Origin>,
     tracks: Vec<Track>,
-    call: Option<Call>,
+    sound: Option<Sfx>,
     ready: bool,
     done: bool,
 }
@@ -170,7 +112,7 @@ pub fn to(targets: &[Id]) -> Tween {
         yoyo: false,
         origin: None,
         tracks: vec![],
-        call: None,
+        sound: None,
         ready: false,
         done: false,
     }
@@ -179,11 +121,8 @@ pub fn to(targets: &[Id]) -> Tween {
 pub fn set(targets: &[Id]) -> Tween {
     to(targets).dur(0.0)
 }
-pub fn call(c: Call) -> Tween {
-    Tween { call: Some(c), ..to(&[]).dur(0.0) }
-}
 pub fn sound(s: Sfx) -> Tween {
-    call(Call::Sound(s))
+    Tween { sound: Some(s), ..set(&[]) }
 }
 
 impl Tween {
@@ -210,10 +149,6 @@ impl Tween {
         self.delay = delay;
         self
     }
-    pub fn origin(mut self, x: f64, y: f64) -> Self {
-        self.origin = Some(Origin::Svg(x, y));
-        self
-    }
     pub fn origin_pct(mut self, x: f64, y: f64) -> Self {
         self.origin = Some(Origin::Pct(x, y));
         self
@@ -228,20 +163,11 @@ impl Tween {
     pub fn p(self, prop: Prop, v: f64) -> Self {
         self.track(prop, |_| (None, vec![(1.0, v, Ease::Lin)], false))
     }
-    pub fn each(self, prop: Prop, f: impl Fn(usize) -> f64) -> Self {
-        self.track(prop, |i| (None, vec![(1.0, f(i), Ease::Lin)], false))
-    }
     pub fn from_to(self, prop: Prop, a: f64, b: f64) -> Self {
         self.track(prop, |_| (Some(a), vec![(1.0, b, Ease::Lin)], false))
     }
     pub fn by(self, prop: Prop, d: f64) -> Self {
         self.track(prop, |_| (None, vec![(1.0, d, Ease::Lin)], true))
-    }
-    /// Evenly spaced keyframes, eased in and out between each pair like GSAP's array keyframes.
-    pub fn keys(mut self, prop: Prop, vals: &[f64]) -> Self {
-        self.ease = Ease::Lin;
-        let n = (vals.len() - 1) as f64;
-        self.track(prop, |_| (None, vals.iter().enumerate().map(|(i, &v)| (i as f64 / n, v, P1_IO)).collect(), false))
     }
     /// Keyframes at explicit fractions with linear segments, starting from `from`.
     pub fn path(self, prop: Prop, from: f64, pts: &[(f64, f64)]) -> Self {
@@ -268,10 +194,6 @@ impl Tween {
     pub fn op(self, v: f64) -> Self {
         self.p(Prop::Op, v)
     }
-    pub fn css(self, v: f64) -> Self {
-        self.p(Prop::Css, v)
-    }
-
     fn total(&self) -> f64 {
         self.dur * (self.repeat + 1) as f64 + self.delay * self.repeat as f64
     }
@@ -296,8 +218,8 @@ impl Tween {
         }
         let total = self.total();
         self.done = local >= total;
-        if let Some(c) = &self.call {
-            run_call(c, self.at, sc, out);
+        if let Some(s) = self.sound {
+            out.push((self.at, s));
             return;
         }
         let p = if self.dur <= 0.0 {
@@ -338,25 +260,6 @@ impl Tween {
     }
 }
 
-fn run_call(c: &Call, at: f64, sc: &mut Scene, out: &mut Vec<(f64, Sfx)>) {
-    match c {
-        Call::Sound(s) => out.push((at, *s)),
-        Call::Frame(frames, i) => sc.show_only(frames, *i),
-        Call::Confetti(group, sprites, k, mirror) => {
-            const LIFT: [f64; 8] = [-65.0, -72.0, -76.0, -70.0, -58.0, -42.0, -22.0, 0.0];
-            sc.show_only(sprites, *k);
-            let n = &mut sc.nodes[*group];
-            n.shown = true;
-            n.base = crate::scene::Aff::translate(if *mirror { 41.0 } else { 88.0 }, 30.0 + LIFT[*k]);
-            if *mirror {
-                n.base = n.base.then(crate::scene::Aff::scale(-1.0, 1.0));
-            }
-        }
-        Call::Hide(id) => sc.nodes[*id].shown = false,
-        Call::Reset(ids) => ids.iter().for_each(|&i| sc.reset(i)),
-    }
-}
-
 #[derive(Default, Clone)]
 pub struct Timeline {
     items: Vec<Tween>,
@@ -381,6 +284,9 @@ impl Timeline {
     }
     pub fn end(&self) -> f64 {
         self.end
+    }
+    pub fn looped(&self) -> bool {
+        self.looped
     }
     pub fn finished(&self) -> bool {
         !self.looped && self.time >= self.end
@@ -434,9 +340,7 @@ mod tests {
 
     #[test]
     fn eases_hit_both_ends() {
-        for e in [Ease::Lin, P1_IN, P2_OUT, P3_IN, P2_IO, Ease::SineInOut, Ease::BackIn(2.0), Ease::BackOut(3.0), Ease::BounceOut,
-            Ease::ElasticOut(1.0, 0.4), Ease::Steps(3)]
-        {
+        for e in [Ease::Lin, P1_OUT, P2_IN, P2_OUT, Ease::SineIn, Ease::SineInOut, Ease::Steps(3)] {
             assert!(e.at(0.0).abs() < 1e-3, "{e:?} starts at {}", e.at(0.0));
             assert_eq!(e.at(1.0), 1.0, "{e:?}");
         }
@@ -446,7 +350,7 @@ mod tests {
     #[test]
     fn later_tweens_start_from_where_things_are() {
         let mut sc = Scene::default();
-        let g = sc.group(None);
+        let g = sc.group();
         let mut tl = Timeline::new();
         tl.add(to(&[g]).x(10.0).dur(1.0).ease(Ease::Lin)).add(to(&[g]).x(0.0).dur(1.0).ease(Ease::Lin).at(1.0));
         tl.seek(0.5, &mut sc);
@@ -461,7 +365,7 @@ mod tests {
     #[test]
     fn yoyo_returns_home_and_relative_adds() {
         let mut sc = Scene::default();
-        let g = sc.group(None);
+        let g = sc.group();
         let mut tl = Timeline::new();
         tl.add(to(&[g]).y(8.0).dur(0.1).yoyo(1)).add(to(&[g]).by(Prop::Rot, 540.0).dur(0.2));
         tl.seek(5.0, &mut sc);
@@ -471,7 +375,7 @@ mod tests {
     #[test]
     fn growing_from_nothing_ends_in_place() {
         let mut sc = Scene::default();
-        let g = sc.group(None);
+        let g = sc.group();
         sc.rect(g, 10.0, 20.0, 10.0, 10.0, [0; 3]);
         let mut tl = Timeline::new();
         tl.add(to(&[g]).from_to(Prop::Sy, 0.0, 1.0).origin_pct(50.0, 100.0).dur(0.2).at(0.5));
@@ -483,12 +387,12 @@ mod tests {
     #[test]
     fn changing_the_origin_does_not_move_the_drawing() {
         let mut sc = Scene::default();
-        let g = sc.group(None);
+        let g = sc.group();
         sc.rect(g, 0.0, 0.0, 10.0, 10.0, [0; 3]);
         sc.nodes[g].anim.rot = 33.0;
         sc.nodes[g].anim.sx = 1.3;
         let before = sc.nodes[g].anim.matrix().apply(3.0, 4.0);
-        sc.set_origin(g, Origin::Svg(53.0, 65.0));
+        sc.set_origin(g, Origin::At(53.0, 65.0));
         let after = sc.nodes[g].anim.matrix().apply(3.0, 4.0);
         assert!((before.0 - after.0).abs() < 1e-9 && (before.1 - after.1).abs() < 1e-9);
     }

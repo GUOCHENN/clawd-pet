@@ -5,7 +5,7 @@
 
 use crate::actions::{Bounds, Group, ACTIONS};
 use crate::pet::Pet;
-use crate::render::{Frame, LO_H, LO_W};
+use crate::render::{paint, Frame, LO_H, LO_W};
 use crate::rig::{PIXEL, STAGE_H, STAGE_W};
 use crate::settings::Settings;
 use crate::sound::Player;
@@ -15,6 +15,7 @@ use std::ptr::{null, null_mut};
 use std::time::Instant;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
+use windows_sys::Win32::Graphics::Dwm::DwmFlush;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::Media::Audio::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -43,13 +44,74 @@ struct App {
     player: Player,
     /// Physical pixels per art pixel.
     px: i32,
-    shown: Option<(Frame, i32, i32, i32)>,
+    /// The picture on screen and the art-pixel size it was painted at.
+    shown: Option<(Frame, i32)>,
+    at: (i32, i32),
+    canvas: Option<Canvas>,
     last: Instant,
     press: Option<Press>,
     hidden: bool,
     saved: Settings,
+    /// Started with `--action`: a one-off show that leaves the saved settings alone.
+    demo: bool,
     beats: u32,
     taskbar_created: u32,
+}
+
+/// One bitmap, kept for as long as Clawd's size stays the same.
+struct Canvas {
+    dc: HDC,
+    bmp: HBITMAP,
+    old: HGDIOBJ,
+    bits: *mut u32,
+    w: usize,
+    h: usize,
+}
+
+impl Canvas {
+    fn new(w: usize, h: usize) -> Option<Canvas> {
+        unsafe {
+            let mut bi: BITMAPINFO = zeroed();
+            bi.bmiHeader = BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w as i32,
+                biHeight: -(h as i32),
+                biPlanes: 1,
+                biBitCount: 32,
+                ..zeroed()
+            };
+            let dc = CreateCompatibleDC(null_mut());
+            let mut bits = null_mut();
+            let bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+            if bmp.is_null() {
+                DeleteDC(dc);
+                return None;
+            }
+            Some(Canvas { dc, bmp, old: SelectObject(dc, bmp), bits: bits as *mut u32, w, h })
+        }
+    }
+    fn pixels(&mut self) -> &mut [u32] {
+        // SAFETY: the bitmap owns exactly w * h pixels and lives as long as self
+        unsafe { std::slice::from_raw_parts_mut(self.bits, self.w * self.h) }
+    }
+    /// Alpha is 0 or 255 everywhere, so the pixels already count as premultiplied.
+    fn show(&self, hwnd: HWND, (x, y): (i32, i32)) {
+        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+        let size = SIZE { cx: self.w as i32, cy: self.h as i32 };
+        unsafe {
+            UpdateLayeredWindow(hwnd, null_mut(), &POINT { x, y }, &size, self.dc, &POINT { x: 0, y: 0 }, 0, &blend, ULW_ALPHA);
+        }
+    }
+}
+
+impl Drop for Canvas {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.old);
+            DeleteObject(self.bmp);
+            DeleteDC(self.dc);
+        }
+    }
 }
 
 struct Press {
@@ -123,7 +185,8 @@ impl App {
     /// Picks the art-pixel size for this monitor, keeping Clawd's feet where they are.
     fn rescale(&mut self) {
         let dpi = unsafe { GetDpiForWindow(self.hwnd) }.max(96);
-        let px = ((self.pet.settings.size * dpi) as f64 / 96.0).round().max(1.0) as i32;
+        // sizes are stored in quarters of the original art pixel, which was 1.5 times finer
+        let px = ((self.pet.settings.size * dpi) as f64 * 1.5 / 96.0).round().max(1.0) as i32;
         if px != self.px {
             let k = self.px as f64 / px as f64;
             let b = &mut self.pet.bounds;
@@ -175,55 +238,30 @@ impl App {
         self.present(false);
     }
 
-    /// Shows the current frame. Skips the work when neither pixels nor position changed.
+    /// Shows the current frame. Does nothing when neither picture nor position changed, and only
+    /// moves the window when the picture is the same.
     fn present(&mut self, force: bool) {
-        let frame = self.pet.frame();
+        let frame = self.pet.frame(self.px);
         let b = self.pet.bounds;
-        // the window moves in whole art pixels, on the same beat as the drawing
-        let snap = |v: f64| (v / PIXEL).round() as i32 * self.px;
-        let (x, y) = (snap(b.x), snap(b.y));
-        let same = matches!(&self.shown, Some((f, px, _, _)) if *f == frame && *px == self.px);
-        if !force && same && matches!(self.shown, Some((_, _, ox, oy)) if (ox, oy) == (x, y)) {
+        let at = ((b.x * self.unit()).round() as i32, (b.y * self.unit()).round() as i32);
+        let same = !force && self.shown.as_ref().is_some_and(|(f, px)| *px == self.px && *f == frame);
+        if same {
+            if at != self.at {
+                self.at = at;
+                unsafe { SetWindowPos(self.hwnd, null_mut(), at.0, at.1, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
+            }
             return;
         }
-        let k = self.px as usize;
-        let (w, h) = (LO_W * k, LO_H * k);
-        unsafe {
-            let screen = GetDC(null_mut());
-            let mem = CreateCompatibleDC(screen);
-            let mut bi: BITMAPINFO = zeroed();
-            bi.bmiHeader = BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: w as i32,
-                biHeight: -(h as i32),
-                biPlanes: 1,
-                biBitCount: 32,
-                ..zeroed()
-            };
-            let mut bits = null_mut();
-            let bmp = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-            if !bmp.is_null() {
-                let out = std::slice::from_raw_parts_mut(bits as *mut u32, w * h);
-                for (row, src) in out.chunks_exact_mut(w * k).zip(frame.chunks_exact(LO_W)) {
-                    for (cell, &c) in row[..w].chunks_exact_mut(k).zip(src) {
-                        cell.fill(c); // alpha is 0 or 255, so this is already premultiplied
-                    }
-                    for i in 1..k {
-                        row.copy_within(0..w, i * w);
-                    }
-                }
-                let old = SelectObject(mem, bmp);
-                let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
-                UpdateLayeredWindow(
-                    self.hwnd, screen, &POINT { x, y }, &SIZE { cx: w as i32, cy: h as i32 }, mem, &POINT { x: 0, y: 0 }, 0, &blend, ULW_ALPHA,
-                );
-                SelectObject(mem, old);
-                DeleteObject(bmp);
-            }
-            DeleteDC(mem);
-            ReleaseDC(null_mut(), screen);
+        let (w, h) = (LO_W * self.px as usize, LO_H * self.px as usize);
+        if self.canvas.as_ref().is_none_or(|c| (c.w, c.h) != (w, h)) {
+            self.canvas = None; // free the old one first
+            self.canvas = Canvas::new(w, h);
         }
-        self.shown = Some((frame, self.px, x, y));
+        let Some(canvas) = &mut self.canvas else { return };
+        paint(&frame, canvas.pixels(), w, h);
+        canvas.show(self.hwnd, at);
+        self.shown = Some((frame, self.px));
+        self.at = at;
     }
 
     /// Once a second: hide for fullscreen apps, stay on top, follow monitor changes, save.
@@ -248,7 +286,7 @@ impl App {
     fn save(&mut self) {
         let b = self.pet.bounds;
         self.pet.settings.home = Some((b.x.round(), b.y.round()));
-        if self.pet.settings != self.saved {
+        if !self.demo && self.pet.settings != self.saved {
             self.pet.settings.save();
             self.saved = self.pet.settings.clone();
         }
@@ -604,12 +642,15 @@ pub fn run(first: Option<String>) {
             hwnd,
             pet: Pet::new(settings.clone(), bounds, seed),
             player,
-            px: settings.size as i32,
+            px: PIXEL as i32,
             shown: None,
+            at: (i32::MIN, 0),
+            canvas: None,
             last: Instant::now(),
             press: None,
             hidden: false,
             saved: settings.clone(),
+            demo: first.is_some(),
             beats: 0,
             taskbar_created: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
         };
@@ -631,12 +672,31 @@ pub fn run(first: Option<String>) {
         app.present(true);
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         APP.with(|a| *a.borrow_mut() = Some(app));
-        SetTimer(hwnd, TICK, 78, None); // five system ticks: about 12 frames a second
+        // At rest a slow beat is enough. While Clawd moves, the loop below follows the screen's own
+        // refresh; the beat still keeps things going while a menu is open.
+        SetTimer(hwnd, TICK, 78, None);
         SetTimer(hwnd, WATCH, 1000, None);
 
         let mut msg: MSG = zeroed();
-        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-            DispatchMessageW(&msg);
+        loop {
+            while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                if msg.message == WM_QUIT {
+                    return;
+                }
+                DispatchMessageW(&msg);
+            }
+            let lively = with(|a| {
+                let go = !a.hidden && a.pet.lively();
+                if go && a.last.elapsed().as_secs_f64() > 0.012 {
+                    a.tick();
+                }
+                go
+            });
+            if lively != Some(true) {
+                WaitMessage();
+            } else if DwmFlush() != 0 {
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
         }
     }
 }

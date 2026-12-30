@@ -24,7 +24,8 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |i: usize| args.get(i).map(String::as_str);
     let result = match (arg(0), arg(1)) {
-        (None, _) => {
+        // the Electron edition registered itself to start with Windows using this argument
+        (None | Some("--autostart"), _) => {
             win::run(std::env::var("CLAWD_ACTION").ok().filter(|s| !s.is_empty()));
             return;
         }
